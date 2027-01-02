@@ -124,6 +124,8 @@ const ENLACES_EN = {"Comparador de precios":"Price comparison", "Chollos y ofert
 // Las búsquedas de compra más habituales: se enlazan desde la portada y desde todas las guías.
 const BUSCADAS = [["/rebajas-enero","Rebajas de enero","January sales"], ["/ofertas-zapatillas","Zapatillas baratas","Cheap sneakers"], ["/ofertas-perfumes","Perfumes baratos","Cheap perfumes"], ["/ofertas-neumaticos","Neumáticos baratos","Cheap tyres"], ["/ofertas-ropa-deportiva","Ropa deportiva barata","Cheap sportswear"]];
 async function guia(context, url, ruta, ingles) {
+  // Los códigos descuento solo existen en castellano.
+  const codigos = ingles || !ruta.startsWith("/ofertas-") ? [] : [...tiendas(await cupones(context, url))].filter(([, t]) => t.cat === ruta).map(([r, t]) => ["Código descuento " + t.nombre, r]);
   const g = GUIAS[ruta];
   if (!g) return "";
   const hoy = new Date(), año = hoy.getUTCFullYear() + (hoy.getUTCMonth() === 11 ? 1 : 0);
@@ -145,6 +147,7 @@ async function guia(context, url, ruta, ingles) {
     await comparadas(ruta, ingles) +
     lista(ingles ? "Popular right now" : "Lo más buscado ahora", buscadas) +
     lista(ingles ? "By type" : "Por tipo", subs) +
+    lista("Códigos descuento", codigos) +
     lista(ingles ? "By brand" : "Por marca", (g.m || []).map((m) => [m, ruta + "?marca=" + encodeURIComponent(m)])) +
     lista(ingles ? "Models and sizes" : "Modelos y medidas", (g.q || []).map((q) => [q, "/?q=" + encodeURIComponent(q)])) +
     lista(ingles ? "You may also like" : "También te puede interesar", g.e ? g.e.map(([x, d]) => [(ingles && ENLACES_EN[x]) || x, d]) : (g.r || []).map((r) => [categoria(r), r])) + `</section>`;
@@ -348,9 +351,18 @@ function eur(v){return String(v).replace(".",",")+" €"}
 function pon(){var x=L.shift();if(!x)return;var a=document.createElement("a");a.href=x.l;a.target="_blank";a.rel="sponsored noopener";var im=document.createElement("img");im.loading="lazy";im.alt=x.n;im.onerror=function(){a.remove();pon();if(!g.children.length)caja.hidden=true};im.src=x.i;var s=document.createElement("span");s.textContent=x.n;var p=document.createElement("b");p.textContent=eur(x.p);if(x.o&&dto(x)>0){var o=document.createElement("s");o.textContent=eur(x.o);p.appendChild(o)}a.append(im,s,p);g.appendChild(a);caja.hidden=false}
 for(var i=0;i<8;i++)pon()})})()</script>`;
 
-function paginaCodigo(html, ruta, t) {
-  const titulo = `Código descuento ${t.nombre}: códigos vigentes | UnBuenPrecio`;
-  const resumen = `${t.n === 1 ? "Código de descuento vigente" : t.n + " códigos de descuento vigentes"} de ${t.nombre}: ${t.titulos.join(", ")}. Con condiciones y fecha de caducidad.`;
+const MESES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+// El primer código vivo de la tienda, con su fecha: es lo que se ve en Google.
+const primero = (t) => {
+  const k = t.vivos.find((v) => v.includes("data-c=")) || "", m = (re) => (k.match(re) || [])[1] || "";
+  return { codigo: m(/data-c="([^"]+)"/), oferta: m(/<b>([^<]+)<\/b>/), fin: m(/data-fin="([^"]+)"/).split("-").reverse().join("/") };
+};
+function paginaCodigo(html, ruta, t, otras) {
+  const hoy = new Date(), c = primero(t), base = `Código descuento ${t.nombre} ${MESES[hoy.getUTCMonth()]} ${hoy.getUTCFullYear()}`;
+  const titulo = (base + ": " + c.oferta).length <= 65 ? base + ": " + c.oferta : base + " | UnBuenPrecio";
+  // Las fechas muy lejanas son «sin caducidad» en la red: no se anuncian.
+  const hasta = +c.fin.slice(-4) <= hoy.getUTCFullYear() + 1 ? `, hasta el ${c.fin}` : "";
+  const resumen = `Código ${c.codigo}: ${c.oferta} en ${t.nombre}${hasta}.${t.n > 1 ? ` Hay ${t.n} códigos vigentes.` : ""} Cópialo, pégalo antes de pagar y mira las condiciones.`;
   const desc = resumen.length > 160 ? resumen.slice(0, 157).replace(/\s+\S*$/, "") + "…" : resumen;
   const meta = (s, re, v) => s.replace(re, (_, a, b) => a + v + b);
   let w = html.replace(/<title>[\s\S]*?<\/title>/, () => `<title>${titulo}</title>`).replace(/<script type="application\/ld\+json">[\s\S]*?<\/script>/, "");
@@ -362,9 +374,10 @@ function paginaCodigo(html, ruta, t) {
   const cuerpo = `<main><h1>Código descuento ${t.nombre}</h1><p class="sobre">${t.sobre}</p><h2>${t.vivos.length === 1 ? "Código vigente" : "Códigos y promociones vigentes"}</h2>${t.vivos.join("")}
 <h2>Cómo usar el código</h2><ol class="pasos"><li>Copia el código con el botón.</li><li>Entra en la tienda con «Ir a la tienda» y añade lo que quieras al carrito.</li><li>Pega el código en la casilla de descuento antes de pagar y comprueba que el total baja.</li><li>Si no baja, revisa el importe mínimo, los productos excluidos y la fecha.</li></ol>
 <section id="prod" data-tienda="${t.nombre}" hidden><h2>Productos de ${t.nombre}</h2><div class="pg"></div></section>
+${otras.length ? `<h2>Más códigos descuento</h2><p class="sobre">${otras.map(([r, o]) => `<a href="${r}">Código ${o.nombre}</a>`).join(" · ")}</p>` : ""}
 ${t.cat && CATEGORIAS[t.cat] ? `<a class="ir" href="${t.cat}">Ver ofertas de ${CATEGORIAS[t.cat].cat.toLowerCase()}</a>` : ""}<a class="ir" href="/cupones">Ver los cupones de todas las tiendas</a></main>`;
   w = w.replace(/<main>[\s\S]*<\/main>/, () => cuerpo).replace("</head>", () => ESTILO_CODIGO + "</head>");
-  return w.slice(0, w.lastIndexOf("<script>")) + GUION_CODIGO + '<script src="/cab.js?v=202701012031"></script></body></html>';
+  return w.slice(0, w.lastIndexOf("<script>")) + GUION_CODIGO + '<script src="/cab.js?v=202701021741"></script></body></html>';
 }
 
 async function atender(context) {
@@ -399,10 +412,10 @@ async function atender(context) {
     return new Response(xml.replace("</urlset>", () => extra + "</urlset>"), { status: 200, headers: h });
   }
   if (limpia.startsWith("/codigo-descuento-")) {
-    const html = await cupones(context, url), t = tiendas(html).get(limpia);
+    const html = await cupones(context, url), todas = tiendas(html), t = todas.get(limpia);
     if (!t) return Response.redirect(new URL("/cupones", url).toString(), 302);
     if (limpia !== p) return Response.redirect(new URL(limpia + url.search, url).toString(), 301);
-    return new Response(paginaCodigo(html, limpia, t), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=0, must-revalidate" } });
+    return new Response(paginaCodigo(html, limpia, t, [...todas].filter(([r]) => r !== limpia)), { headers: { "content-type": "text/html; charset=utf-8", "cache-control": "public, max-age=0, must-revalidate" } });
   }
   if (limpia === "/rebajas-enero" && !temporada()) return Response.redirect(new URL("/", url).toString(), 302);
   // Categoría sin productos desde que se quitó Waterdrop: a la portada.
